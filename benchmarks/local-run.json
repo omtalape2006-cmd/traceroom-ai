@@ -1,0 +1,400 @@
+{
+  "model": "Qwen3-1.7B Q4_K_M",
+  "completed": 10,
+  "total": 10,
+  "correct": 9,
+  "rows": [
+    {
+      "case": "checkout",
+      "expected": "db-pool",
+      "predicted": "db-pool",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 23351,
+      "claims": [
+        {
+          "text": "Database connection acquisition timed out after 2 seconds. Pool at capacity.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "Version split: v38 and v39 both report acquisition timeouts at comparable rates.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "Pool usage reached 16/16 and waiting requests rose from 0 to 92.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "Released checkout-api v39 to 10% of the fleet.",
+          "citations": [
+            "D1"
+          ]
+        }
+      ],
+      "nextStep": "Verify if the canary deployment reduced pool usage and if the database connection pool was successfully scaled."
+    },
+    {
+      "case": "gateway",
+      "expected": "insufficient",
+      "predicted": "insufficient",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 28969,
+      "claims": [
+        {
+          "text": "Gateway timed out waiting for upstream responses. No upstream service was identified.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "Upstream trace collector disconnected. Request traces and per-version logs are missing.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "Gateway p95 rose from 170 ms to 780 ms. Upstream saturation metrics are missing.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "A gateway release began, but version assignment is absent from request logs.",
+          "citations": [
+            "D1"
+          ]
+        }
+      ],
+      "nextStep": "Verify version assignment in request logs to determine if the release was properly tracked."
+    },
+    {
+      "case": "catalog",
+      "expected": "cache-stampede",
+      "predicted": "cache-stampede",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 23505,
+      "claims": [
+        {
+          "text": "Concurrent cache misses requested the same product keys from the origin.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "Cache hit rate fell from 97% to 14%, while incoming request rate stayed flat.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "Origin requests rose 9\u00d7. Database pool usage stayed below 40%.",
+          "citations": [
+            "M2"
+          ]
+        },
+        {
+          "text": "Enabled per-key refresh coalescing for one catalog shard.",
+          "citations": [
+            "D2"
+          ]
+        }
+      ],
+      "nextStep": "Verify if the coalescing mechanism is properly implemented and if the cache misses are synchronized."
+    },
+    {
+      "case": "dispatch",
+      "expected": "worker-retry",
+      "predicted": "error",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "error": "A diagnosis needs citations from at least two evidence sources."
+    },
+    {
+      "case": "billing",
+      "expected": "bad-release",
+      "predicted": "bad-release",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 23858,
+      "claims": [
+        {
+          "text": "Billing v12 response serialization failed when an invoice had a null currency field.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "The same invoice returned HTTP 200 from v11 and HTTP 500 from v12.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "Error rate reached 32% in v12. The v11 control remained below 0.1%.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "The rolled-back cohort returned to its pre-release error rate.",
+          "citations": [
+            "M2"
+          ]
+        },
+        {
+          "text": "Billing v12 rolled out with a revised invoice response serializer.",
+          "citations": [
+            "D1"
+          ]
+        }
+      ],
+      "nextStep": "Verify if the error rate in v12 was due to the release by checking if the error rate in v11 was restored after the rollback."
+    },
+    {
+      "case": "inventory",
+      "expected": "db-pool",
+      "predicted": "db-pool",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 29822,
+      "claims": [
+        {
+          "text": "Database connection acquisition timed out. Requests never reached query execution.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "Pool usage reached 8/8. Pending acquisitions rose to 104.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "Inventory pool limit dropped from 40 to 8 after a capacity settings migration.",
+          "citations": [
+            "D1"
+          ]
+        }
+      ],
+      "nextStep": "Verify if the pool limit was correctly restored and if the pending acquisitions are resolved."
+    },
+    {
+      "case": "search",
+      "expected": "cache-stampede",
+      "predicted": "cache-stampede",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 22718,
+      "claims": [
+        {
+          "text": "Cache keys refreshed overnight expired within a 25-second window.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "Concurrent cache misses launched redundant origin lookups for identical queries.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "Cache hit rate fell from 95% to 20% in the affected region.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "Replicas with expiration jitter returned to normal origin traffic and latency.",
+          "citations": [
+            "M2"
+          ]
+        },
+        {
+          "text": "Added jitter to expiration for refreshed keys on one replica group.",
+          "citations": [
+            "D2"
+          ]
+        }
+      ],
+      "nextStep": "Verify if the jitter added in D2 caused the synchronized cache misses observed in L2 and the drop in cache hit rate in M1."
+    },
+    {
+      "case": "reports",
+      "expected": "worker-retry",
+      "predicted": "worker-retry",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 20147,
+      "claims": [
+        {
+          "text": "Worker retried failed exports immediately after a transient storage timeout.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "The same export IDs occupied all worker slots.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "Retry attempts increased 8\u00d7. Fresh exports arrived at their usual rate.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "Queue depth dropped by half with delayed retries enabled.",
+          "citations": [
+            "M2"
+          ]
+        },
+        {
+          "text": "Enabled delayed retries and observed steady recovery.",
+          "citations": [
+            "D1"
+          ]
+        }
+      ],
+      "nextStep": "Verify if delayed retries enabled by the change (D1) correlate with the observed queue depth drop (M2) and retry attempts (M1)."
+    },
+    {
+      "case": "accounts",
+      "expected": "bad-release",
+      "predicted": "bad-release",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 20200,
+      "claims": [
+        {
+          "text": "Account v18 response serialization failed when reading a legacy record.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "The same account returned HTTP 200 from v17 and HTTP 500 from v18.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "The v18 canary showed 18% errors while the v17 control stayed below 0.2%.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "Account reads recovered in the rolled-back group.",
+          "citations": [
+            "M2"
+          ]
+        },
+        {
+          "text": "Started the v18 canary with the new account response serializer.",
+          "citations": [
+            "D1"
+          ]
+        }
+      ],
+      "nextStep": "Verify if the response serializer was correctly reverted in the rolled-back group."
+    },
+    {
+      "case": "media",
+      "expected": "insufficient",
+      "predicted": "insufficient",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 18668,
+      "claims": [
+        {
+          "text": "Client requests timed out at the edge. Backend request IDs are missing.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "Service logs were sampled out during the affected interval.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "API p95 rose to 770 ms. Dependency and cohort measurements are missing.",
+          "citations": [
+            "M1"
+          ]
+        }
+      ],
+      "nextStep": "Verify if the missing logs and metrics correlate with the configuration change."
+    }
+  ]
+}

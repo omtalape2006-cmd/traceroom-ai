@@ -1,0 +1,88 @@
+{
+  "model": "Qwen3-1.7B Q4_K_M",
+  "runtime": "llama.cpp b13098",
+  "cases": [
+    {
+      "case": "checkout",
+      "expected": "db-pool",
+      "predicted": "db-pool",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 23351,
+      "claims": [
+        {
+          "text": "Database connection acquisition timed out after 2 seconds. Pool at capacity.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "Version split: v38 and v39 both report acquisition timeouts at comparable rates.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "Pool usage reached 16/16 and waiting requests rose from 0 to 92.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "Released checkout-api v39 to 10% of the fleet.",
+          "citations": [
+            "D1"
+          ]
+        }
+      ],
+      "nextStep": "Verify if the canary deployment reduced pool usage and if the database connection pool was successfully scaled."
+    },
+    {
+      "case": "gateway",
+      "expected": "insufficient",
+      "predicted": "insufficient",
+      "trace": [
+        "logs",
+        "metrics",
+        "changes"
+      ],
+      "correct": true,
+      "keyEvidence": true,
+      "validCitations": true,
+      "elapsedMs": 28969,
+      "claims": [
+        {
+          "text": "Gateway timed out waiting for upstream responses. No upstream service was identified.",
+          "citations": [
+            "L1"
+          ]
+        },
+        {
+          "text": "Upstream trace collector disconnected. Request traces and per-version logs are missing.",
+          "citations": [
+            "L2"
+          ]
+        },
+        {
+          "text": "Gateway p95 rose from 170 ms to 780 ms. Upstream saturation metrics are missing.",
+          "citations": [
+            "M1"
+          ]
+        },
+        {
+          "text": "A gateway release began, but version assignment is absent from request logs.",
+          "citations": [
+            "D1"
+          ]
+        }
+      ],
+      "nextStep": "Verify version assignment in request logs to determine if the release was properly tracked."
+    }
+  ]
+}

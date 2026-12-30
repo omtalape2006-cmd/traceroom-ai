@@ -1,0 +1,16 @@
+{
+  "title": "Reservations stalled at lunchtime",
+  "service": "reservations-api",
+  "prompt": "What prevented seat reservations from completing?",
+  "series": [
+    { "time": "12:00", "value": 101 },
+    { "time": "12:04", "value": 120 },
+    { "time": "12:16", "value": 981 },
+    { "time": "12:20", "value": 780 }
+  ],
+  "evidence": [
+    { "id": "LOG7", "type": "logs", "time": "12:05", "body": "Database connection acquisition timed out while opening a transaction." },
+    { "id": "MET3", "type": "metrics", "time": "12:06", "body": "Pool usage reached 9/9 with twenty callers waiting for a connection." },
+    { "id": "CHG4", "type": "changes", "time": "12:18", "body": "Raised the connection limit in the reservations canary." }
+  ]
+}

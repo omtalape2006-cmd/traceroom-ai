@@ -1,0 +1,19 @@
+name: Verify TraceRoom
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        node: ['22.9.0', '24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+      - run: npm run eval -- --check
+      - run: npm run eval:challenge
+      - run: npm run eval:search

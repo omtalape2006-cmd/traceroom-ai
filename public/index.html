@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101414" />
+    <title>TraceRoom · Incident Investigator</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/"><span class="glyph" aria-hidden="true">⌁</span>TraceRoom</a>
+      <nav aria-label="Workspace">
+        <button class="nav active" data-view="investigate" aria-current="page">Investigate</button>
+        <button class="nav" data-view="evaluate">Evaluation</button>
+      </nav>
+      <span class="workspace"><i></i> Local workspace</span>
+    </header>
+
+    <main>
+      <section id="investigate">
+        <div class="desk-heading">
+          <h1>Incident workspace<span>.</span></h1>
+          <div class="jump"><a href="#chat-pane">Chat</a><a href="#sources-pane">Evidence</a></div>
+        </div>
+        <div class="desk">
+          <section class="chat-side" id="chat-pane" aria-labelledby="chat-title">
+            <div class="panel conversation">
+              <div class="desk-top">
+                <div>
+                  <div class="eyebrow">INVESTIGATION</div>
+                  <h2 id="chat-title">Incident chat</h2>
+                </div>
+                <div class="engine">
+                  <label for="mode">Engine</label
+                  ><select id="mode" aria-describedby="mode-note">
+                    <option value="offline">Offline evidence lookup</option>
+                  </select>
+                </div>
+              </div>
+              <p id="mode-note" class="desk-note">
+                Local rules and semantic search answer from the selected evidence.
+              </p>
+              <div id="thread" role="log" aria-label="Conversation" aria-live="polite"></div>
+              <div class="prompts" aria-label="Suggested questions">
+                <button type="button">What happened?</button
+                ><button type="button">What should I check next?</button>
+              </div>
+              <form id="ask-form">
+                <label for="ask">Ask about this incident</label>
+                <div class="composer">
+                  <textarea
+                    id="ask"
+                    rows="2"
+                    maxlength="700"
+                    placeholder="What evidence points to the cause?"
+                    required
+                  ></textarea>
+                  <button class="primary" id="send" disabled>Send</button>
+                </div>
+              </form>
+              <p id="chat-status" class="desk-note" role="status"></p>
+            </div>
+            <details id="full-report" class="panel report-details">
+              <summary>Full investigation report</summary>
+              <button id="run" class="primary" disabled>
+                <span id="run-label">Run investigation</span>
+              </button>
+              <section class="panel findings" aria-labelledby="report-title">
+                <div class="section-head">
+                  <h2 id="report-title">Investigation report</h2>
+                  <button id="export" class="ghost" hidden>Export Markdown</button>
+                </div>
+                <div id="report" class="empty" aria-live="polite">
+                  Run an investigation to generate a diagnosis with linked evidence.
+                </div>
+              </section>
+              <section class="panel" aria-labelledby="tool-title">
+                <div class="section-head">
+                  <h2 id="tool-title">Tool trace</h2>
+                  <span id="status" class="tag" role="status">Ready</span>
+                </div>
+                <ol id="trace"></ol>
+              </section>
+            </details>
+          </section>
+          <section id="sources-pane" class="source-side" aria-labelledby="sources-title">
+            <div class="panel source-workspace">
+              <div class="desk-top">
+                <div>
+                  <div class="eyebrow">SOURCE MATERIAL</div>
+                  <h2 id="sources-title">Logs &amp; evidence</h2>
+                </div>
+              </div>
+              <div class="dropzone" id="drop">
+                <button type="button" class="ghost" id="import" disabled>Upload files</button>
+                <span>Drop .log, .txt, or incident JSON here · 64 KiB per upload</span>
+                <input
+                  type="file"
+                  id="file"
+                  accept=".log,.txt,.json,text/plain,application/json"
+                  multiple
+                  hidden
+                />
+              </div>
+              <div class="upload-options">
+                <label
+                  >Text file type
+                  <select id="source-type">
+                    <option value="logs">Service logs</option>
+                    <option value="metrics">Metric notes</option>
+                    <option value="changes">Change records</option>
+                  </select></label
+                >
+                <a href="/example.json" download>Example JSON</a>
+              </div>
+              <label id="append-wrap" class="evidence-filter" hidden
+                ><input id="append" type="checkbox" checked />Add files to this upload</label
+              >
+              <p id="import-status" class="empty" role="status"></p>
+              <details class="library">
+                <summary>Choose a sample or imported incident</summary>
+                <div id="case-list" class="case-list" aria-label="Choose an incident"></div>
+              </details>
+              <div class="active-incident">
+                <div id="service" class="eyebrow"></div>
+                <h3 id="incident-title"></h3>
+                <div id="origin" class="case-origin"></div>
+                <p id="prompt"></p>
+              </div>
+              <details id="latency">
+                <summary>Latency chart <span id="window"></span></summary>
+                <div class="chart-head">
+                  <span><i></i> p95 latency</span><strong id="peak"></strong>
+                </div>
+                <canvas id="chart" role="img" aria-label="Incident latency chart"></canvas>
+              </details>
+            </div>
+            <section class="panel" aria-labelledby="evidence-title">
+              <div class="section-head">
+                <h2 id="evidence-title">Evidence timeline</h2>
+                <span id="evidence-count" class="tag">0</span>
+              </div>
+              <form id="search" hidden>
+                <label for="query">Search evidence by meaning</label>
+                <div class="search-row">
+                  <input
+                    type="search"
+                    id="query"
+                    placeholder="What changed after rollback?"
+                    maxlength="300"
+                    required
+                  /><button class="ghost">Find</button>
+                </div>
+                <small>Ranked locally with Model2Vec</small>
+                <div id="matches" aria-live="polite"></div>
+              </form>
+              <label class="evidence-filter" id="filter-wrap" hidden
+                ><input type="checkbox" id="cited-only" /> Show cited records only</label
+              >
+              <div id="evidence" class="empty">
+                Evidence appears here after a run. Select a citation to inspect its source.
+              </div>
+            </section>
+          </section>
+        </div>
+      </section>
+
+      <section id="evaluate" hidden>
+        <div class="hero">
+          <div>
+            <div class="eyebrow">SYNTHETIC TEST SUITE</div>
+            <h1>Evaluation<span>.</span></h1>
+            <p>
+              Offline evidence rules compared with a baseline that attributes failures to nearby
+              deployments.
+            </p>
+          </div>
+        </div>
+        <details class="method">
+          <summary>Where do the data and models come from?</summary>
+          <dl>
+            <dt>Incident data</dt>
+            <dd>
+              We wrote ten synthetic incidents with timestamped records, latency samples, and
+              expected outcomes. Eight variations test what happens when evidence changes.
+            </dd>
+            <dt>Model training</dt>
+            <dd>
+              TraceRoom uses existing model weights. The local LLM option uses Qwen3-1.7B to choose
+              tools and evidence. A pretrained Model2Vec encoder ranks evidence by meaning.
+            </dd>
+            <dt>What the scores measure</dt>
+            <dd>
+              The tables below score the offline rules. In a separate recorded run on the ten
+              original cases, Qwen produced nine correct diagnoses. One report failed the citation
+              check.
+            </dd>
+          </dl>
+        </details>
+        <label class="suite-label" for="suite"
+          >Evaluation suite
+          <select id="suite">
+            <option value="development">Development incidents</option>
+            <option value="challenge">Altered incidents</option>
+          </select></label
+        >
+        <div id="evaluation" aria-live="polite"></div>
+      </section>
+      <p id="load-error" class="error" role="alert" hidden></p>
+    </main>
+
+    <template id="trace-item">
+      <li>
+        <span class="step-icon">✓</span>
+        <div><strong></strong><small></small></div>
+      </li>
+    </template>
+  </body>
+</html>
