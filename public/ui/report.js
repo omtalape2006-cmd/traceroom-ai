@@ -65,6 +65,9 @@ export function exportMarkdown(selected, result) {
     '',
     '## Evidence',
     '',
+    ...(selected.omitted
+      ? ['*Sampled upload: ' + selected.omitted + ' other lines were left out.*', '']
+      : []),
     ...result.evidence.map(
       (item) =>
         '- **' +

@@ -36,10 +36,12 @@ In the right pane (**Logs & evidence**), drag and drop files or click **Upload f
 
 | File type | How to upload | What TraceRoom does |
 | --- | --- | --- |
-| `.log` or `.txt` | Pick **Service logs**, **Metric notes**, or **Change records** first, then drop one or more files. | Turns each nonblank line into a record with a unique ID (like `R1`), keeping the filename and line number. Check **Add files to this upload** to combine multiple sources into one incident. |
+| `.log` or `.txt` | Pick **Service logs**, **Metric notes**, or **Change records** first, then drop one or more files. | Turns each nonblank line into a record with a unique ID (like `R1`), keeping the filename and line number. Terminal color codes are removed, and large files are sampled (see below). Check **Add files to this upload** to combine multiple sources into one incident. |
 | `.json` | Drop a single structured incident file (start from [examples/incident.json](examples/incident.json)). | Loads title, service, question, optional latency chart samples, and typed/timed evidence records. |
 
-**Limits and privacy:** Up to **60 records** per incident, **550 characters** per line, and **64 KiB** per upload. Your uploaded incident and chat history live only inside your current browser tab—switching incidents or engines starts a fresh chat, and refreshing the page clears uploaded data.
+**Large logs:** An incident holds up to **60 records**. If a text upload (up to **10 MiB**) has more lines than there is room for, TraceRoom keeps at most 20: lines its rules recognise first, then failures, warnings, and one example of each other kind of message. Line numbers still point to the original file, and the app tells you how many lines were left out. A sample can miss something, so upload a narrower time range if a report looks incomplete.
+
+**Limits and privacy:** Text lines over **550 characters** are shortened with `…`. JSON incidents are limited to **64 KiB**. Your uploaded incident and chat history live only inside your current browser tab—switching incidents or engines starts a fresh chat, and refreshing the page clears uploaded data.
 
 ## Optional: Run a local AI investigator on your CPU
 
@@ -89,10 +91,10 @@ Any compatible provider must support **Chat Completions**, **required function/t
 
 | Command | What it checks |
 | --- | --- |
-| `npm test` | All 20 automated checks: rule logic, LLM protocol guards, citation validation, HTTP security, cancellation, uploads, and search |
+| `npm test` | All automated checks: rule logic, LLM protocol guards, citation validation, HTTP security, cancellation, uploads, and search |
 | `npm run eval -- --check` | Runs the offline engine across 10 synthetic development incidents and exits non-zero if any check fails |
 | `npm run eval:challenge` | Runs the offline engine across 8 altered incidents (missing, conflicting, flat, reordered, or renamed evidence) |
-| `npm run eval:search` | Grades where an author-chosen target record ranks across 8 natural-language search queries |
+| `npm run eval:search` | Grades where an author-chosen target record ranks across 28 natural-language search queries |
 | `npm run test:browser` | Launches the app in Chrome on desktop and mobile widths to verify UI flows, uploads, citations, export, search, and Evaluation tables |
 
 To run `npm run test:browser`, Chrome must be installed (set `CHROME_BIN` if it is not on your `PATH`). To score a configured remote LLM, run `npm run eval -- --llm --json` (add `--challenge` for the altered suite; hosted providers may bill for these requests).
@@ -106,7 +108,8 @@ To run `npm run test:browser`, Chrome must be installed (set `CHROME_BIN` if it 
 | Timestamp baseline on original incidents | **3 / 10** | Simply blames a recent deploy before a latency spike |
 | Offline rules on altered incidents | **8 / 8** | Abstains when evidence is missing/conflicting; still passes shuffled/renamed data |
 | Timestamp baseline on altered incidents | **1 / 8** | Fails most altered cases |
-| Semantic search (target in top 3) | **5 / 8** | Ranks a curated target record inside the top 3 results (top-1: 2/8, MRR: 0.445) |
+| Semantic search, original queries (top 3) | **7 / 8** | Ranks a curated target record inside the top 3 results (top-1: 3/8, MRR: 0.594) |
+| Semantic search, additional queries (top 3) | **20 / 20** | Same measure on easier queries added later (top-1: 15/20, MRR: 0.867) |
 
 > **Keep in mind:** These are small, hand-authored development suites, and the offline rules were written alongside the original cases. Search is scored separately because finding a relevant line and proving a root cause are different jobs. Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for full details and limitations.
 

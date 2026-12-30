@@ -25,10 +25,11 @@ flowchart LR
 | **Page markup & styling** | Semantic HTML and responsive CSS with no inline scripts, inline styles, or inline event handlers | [public/index.html](public/index.html) · [public/style.css](public/style.css) |
 | **HTTP server** | Serves an explicit allowlist of static files, enforces loopback/origin/CSP checks, validates request sizes, streams tool steps, and aborts upstream work on cancel | [server.mjs](server.mjs) |
 | **Shared incident contract** | Normalizes and validates titles, timestamps, latency points, source types, IDs, filenames, and line numbers (shared by both browser and server) | [incident-input.mjs](incident-input.mjs) |
+| **Signals & sampling** | Defines the patterns behind each diagnosis, and uses them to choose which lines of a large upload to keep (shared by both browser and server) | [signals.mjs](signals.mjs) · [sampling.mjs](sampling.mjs) |
 | **Investigation coordinator** | Exposes the incident-scoped `logs` / `metrics` / `changes` toolset, records the ordered tool trace, dispatches to the chosen engine, and validates the final report | [agent.mjs](agent.mjs) |
 | **Offline rule engine** | Filters evidence by time window and negations, matches the 4 failure mechanisms, picks competing/missing fallbacks, and optionally adds 1 related record via semantic search | [investigation/offline.mjs](investigation/offline.mjs) |
 | **Model (LLM) engine** | Runs the strict `read_evidence` tool loop until all 3 sources are read, requests a JSON-schema report, and copies source text verbatim into claims | [investigation/model.mjs](investigation/model.mjs) |
-| **Chat & semantic search** | Handles follow-up context, shortlists up to 10 records for LLM chat, validates chat citations, and computes cosine similarity from bundled Model2Vec weights | [chat.mjs](chat.mjs) · [retrieval.mjs](retrieval.mjs) |
+| **Chat & semantic search** | Handles follow-up context, shortlists up to 10 records for LLM chat, validates chat citations, and ranks records using bundled Model2Vec weights | [chat.mjs](chat.mjs) · [retrieval.mjs](retrieval.mjs) |
 | **Model adapter** | Reads `.env` / environment settings, keeps API keys server-side, enforces HTTP timeouts, and handles model refusals or errors | [provider.mjs](provider.mjs) |
 | **Built-in data & grading** | Stores the 10 sample incidents, 8 altered challenge cases, diagnosis grader, and search ranker benchmark | [cases.mjs](cases.mjs) · [challenges.mjs](challenges.mjs) · [evaluate.mjs](evaluate.mjs) · [retrieval-eval.mjs](retrieval-eval.mjs) |
 | **Local runner & checks** | Starts the optional `llama.cpp` server, launches the app pointing to it, and runs the automated Chrome browser verification | [scripts/local-model.sh](scripts/local-model.sh) · [scripts/local-app.mjs](scripts/local-app.mjs) · [scripts/browser-check.mjs](scripts/browser-check.mjs) |
@@ -47,7 +48,7 @@ flowchart LR
 | --- | --- | --- |
 | `GET /api/cases` | None | Built-in sample incidents (public fields + evidence) and whether an LLM is configured |
 | `POST /api/chat` | Query: `case` ID and `mode` (`offline` or `llm`). Body: JSON with `question`, up to 3 completed `history` turns, and `incident` if `case=custom`. | JSON `{ answer, citations }` |
-| `POST /api/search` | Query: `case` ID and `q` (1–300 chars). Body: `incident` JSON if `case=custom`. | JSON `{ matches }` with up to 3 `{ id, score }` results |
+| `POST /api/search` | Query: `case` ID and `q` (1–300 chars). Body: `incident` JSON if `case=custom`. | JSON `{ matches }` with up to 3 `{ id, score, match }` results, ordered by `match` |
 | `POST /api/investigate` | Query: `case` ID and `mode`. Body: `incident` JSON if `case=custom`. | **NDJSON stream** (`application/x-ndjson`) emitting `{ type: "step", value }` events, followed by `{ type: "report", value }` or `{ type: "error", value }` |
 | `GET /api/evaluation` | Optional query: `suite=challenge` | Offline benchmark summary and per-case results |
 
@@ -58,7 +59,7 @@ flowchart LR
 | If you want to… | Start in… |
 | --- | --- |
 | Add a new input field or adjust upload limits | [incident-input.mjs](incident-input.mjs) (and [public/ui/uploads.js](public/ui/uploads.js) if UI changes) |
-| Add or refine an offline diagnosis rule | [investigation/offline.mjs](investigation/offline.mjs) (and diagnosis labels in [cases.mjs](cases.mjs)) |
+| Add or refine an offline diagnosis rule | [signals.mjs](signals.mjs) (decision logic is in [investigation/offline.mjs](investigation/offline.mjs), diagnosis labels in [cases.mjs](cases.mjs)) |
 | Adjust LLM prompts, tool rules, or schema | [investigation/model.mjs](investigation/model.mjs) and [agent.mjs](agent.mjs) |
 | Change chat behavior or follow-up matching | [chat.mjs](chat.mjs) |
 | Change how search ranks records | [retrieval.mjs](retrieval.mjs) |

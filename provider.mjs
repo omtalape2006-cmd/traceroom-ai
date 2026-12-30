@@ -28,8 +28,17 @@ export async function requestCompletion(config, body, signal, transport) {
   if (!response.ok) {
     throw new Error('Model provider returned HTTP ' + response.status + '.');
   }
-  const payload = await response.json();
-  const message = payload.choices?.[0]?.message;
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    // Cancellation and timeouts can also interrupt the body; keep those errors intact.
+    if (error instanceof SyntaxError) {
+      throw new Error('Model provider returned a response that is not JSON. Check the base URL.');
+    }
+    throw error;
+  }
+  const message = payload?.choices?.[0]?.message;
   if (!message) {
     throw new Error('Model provider returned an empty response.');
   }

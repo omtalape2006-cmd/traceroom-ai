@@ -15,6 +15,8 @@ const staticFiles = new Map([
   ['/style.css', ['public/style.css', 'text/css']],
   ['/app.js', ['public/app.js', 'text/javascript']],
   ['/incident-input.mjs', ['incident-input.mjs', 'text/javascript']],
+  ['/sampling.mjs', ['sampling.mjs', 'text/javascript']],
+  ['/signals.mjs', ['signals.mjs', 'text/javascript']],
   ['/example.json', ['examples/incident.json', 'application/json']]
 ]);
 for (const view of ['dom', 'evidence', 'evaluation', 'latency', 'report', 'uploads']) {
@@ -106,7 +108,7 @@ export function createApp(config = modelConfig()) {
         return json(response, 403, { error: 'Use the local TraceRoom address.' });
       }
       const url = new URL(request.url, 'http://localhost');
-      if (request.method === 'GET' && staticFiles.has(url.pathname)) {
+      if (['GET', 'HEAD'].includes(request.method) && staticFiles.has(url.pathname)) {
         const [file, type] = staticFiles.get(url.pathname);
         const content = await readFile(new URL(file, import.meta.url));
         if (url.pathname === '/example.json') {

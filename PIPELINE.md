@@ -25,11 +25,11 @@ flowchart TD
 Every incident becomes a single standard object with up to three evidence types: **`logs`**, **`metrics`**, and **`changes`**.
 
 - **Built-in sample cases:** The server already holds ten synthetic incidents with timestamps and p95 latency samples. It sends only the public fields and evidence records to the browser—expected answers and grading keys stay server-side.
-- **Uploaded `.log` or `.txt` files:** You pick which source type the file represents. Every nonblank line becomes one evidence record with a unique ID (such as `R1`), the original filename, and the line number. Extra tabs and edge spaces are cleaned up; timestamps inside the line stay intact as part of the text.
+- **Uploaded `.log` or `.txt` files:** You pick which source type the file represents. Every nonblank line (or a sample of them, for large files) becomes one evidence record with a unique ID (such as `R1`), the original filename, and the line number. Extra tabs and edge spaces are cleaned up; timestamps inside the line stay intact as part of the text.
 - **Uploaded `.json` files:** Can include structured `time` fields (`HH:MM` UTC) and latency chart points (`series`). The latency chart is shown only when samples are provided.
 - **Adding more files:** Checking **Add files to this upload** keeps your existing evidence IDs intact so earlier references stay consistent.
 
-Both the browser **and** the server validate custom incidents using the same module ([incident-input.mjs](incident-input.mjs)): up to 60 records, up to 550 characters per line, and up to 64 KiB total. Start from [examples/incident.json](examples/incident.json) to build your own.
+Both the browser **and** the server validate custom incidents using the same module ([incident-input.mjs](incident-input.mjs)): up to 60 records, up to 550 characters per record, and up to 64 KiB total. Text files can be up to 10 MiB because [sampling.mjs](sampling.mjs) reduces them in the browser before anything is sent; longer lines are shortened. Start from [examples/incident.json](examples/incident.json) to build your own.
 
 ## Step 2: Choose an action
 
@@ -38,7 +38,7 @@ Once an incident is loaded, you can do three things with it:
 | Action | What happens behind the scenes | What you get back |
 | --- | --- | --- |
 | **Ask a question (Chat)** | Checks your question and up to 3 previous turns. If you ask a follow-up (using words like *"that"*, *"it"*, or *"why"*), the previous question and its citations help search for context. **Offline mode** returns either a rule-based summary (for broad questions like *"what happened?"*) or up to 2 matching records. **LLM mode** shortlists up to 10 records (named IDs, prior citations, semantic hits, and offline-rule findings) and asks the model to explain them in plain language. | Plain-language reply with clickable citation IDs, or a message saying the records do not answer that question |
-| **Search evidence by meaning** | Uses the bundled **Model2Vec** embedding model ([model/](model/)) to convert both your search text and each record into numeric vectors, then compares their direction (**cosine similarity**). Works fully offline. | Up to 3 closest records with similarity scores |
+| **Search evidence by meaning** | Uses the bundled **Model2Vec** embedding model ([model/](model/)) to convert both your search text and each record into numeric vectors, then orders records by how closely each search word matches a word in the record. Works fully offline. | Up to 3 closest records with similarity scores |
 | **Run a full investigation** | Reads all three sources (`logs`, `metrics`, `changes`) through a tracked tool interface. **Offline mode** tests observations against 4 known failure patterns. **LLM mode** requires the model to call `read_evidence` for each unread source one step at a time, then pick a diagnosis, evidence IDs, and one verification step. | Ordered tool trace, headline diagnosis, verbatim cited observations, and a suggested next step |
 
 > **No model training happens here:** TraceRoom only runs *inference* using existing pretrained weights (Model2Vec for search and, optionally, Qwen3-1.7B or another LLM for generative reasoning).

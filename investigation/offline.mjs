@@ -1,6 +1,7 @@
 import { rankEvidence } from '../retrieval.mjs';
 import { diagnoses } from '../cases.mjs';
 import { sources } from '../incident-input.mjs';
+import { discounted, signals } from '../signals.mjs';
 
 const actions = {
   'db-pool': 'Measure acquisition wait time and compare a pool-capacity canary against a control.',
@@ -11,42 +12,6 @@ const actions = {
     'Compare matched requests across versions and track the error rate in the rollback cohort.',
   insufficient:
     'Restore upstream telemetry and collect matched affected and healthy requests before attributing cause.'
-};
-
-// Each group requires independent observations. Bind numerical claims to measured values.
-const has = (pattern) => (record) => pattern.test(record.body);
-const valueFell = (text, pattern) => {
-  const match = text.match(pattern);
-  return Boolean(match && Number(match[1]) > Number(match[2]));
-};
-const signals = {
-  'db-pool': [
-    ['logs', has(/(?:database )?connection acquisition timed out/i)],
-    [
-      'metrics',
-      (item) => {
-        const ratio = item.body.match(/pool usage reached (\d+)\/(\d+)/i);
-        return ratio && Number(ratio[2]) > 0 && Number(ratio[1]) === Number(ratio[2]);
-      }
-    ]
-  ],
-  'cache-stampede': [
-    ['logs', has(/concurrent cache misses/i)],
-    ['metrics', (item) => valueFell(item.body, /cache hit rate fell from ([\d.]+)% to ([\d.]+)%/i)],
-    ['logs', has(/cache keys .*expired (?:inside|within) .*window/i)]
-  ],
-  'worker-retry': [
-    ['logs', has(/worker retried .* immediately/i)],
-    [
-      'metrics',
-      (item) => Number(item.body.match(/retry attempts increased ([\d.]+)[×x]/i)?.[1]) > 1
-    ]
-  ],
-  'bad-release': [
-    ['logs', has(/HTTP 200 .* HTTP 500/i)],
-    ['metrics', has(/control (?:remained|stayed) below/i)],
-    ['logs', has(/response serialization failed/i)]
-  ]
 };
 
 const contextQueries = {
@@ -72,18 +37,13 @@ export async function offline(tools, series) {
         (item) =>
           (!series.length ||
             (item.time && item.time >= series[0].time && item.time <= series.at(-1).time)) &&
-          !/\b(?:historical|hypothetical|false alarm|drill|ruled out|simulated)\b/i.test(
-            item.body
-          ) &&
-          !/\b(?:no|zero|without) (?:concurrent cache misses|connection acquisition timeouts?|response serialization failures?)\b/i.test(
-            item.body
-          )
+          !discounted(item.body)
       )
     ])
   );
   const matches = [];
   for (const [key, requirements] of Object.entries(signals)) {
-    const support = requirements.map(([type, test]) => current[type].find(test));
+    const support = requirements.map(([type, test]) => current[type].find((item) => test(item.body)));
     if (support.every(Boolean)) {
       matches.push({ key, support });
     }

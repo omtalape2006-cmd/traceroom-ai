@@ -192,6 +192,18 @@ try {
   await until(
     "document.querySelectorAll('.bubble.user').length===2 && !document.querySelector('#ask').readOnly"
   );
+  const largePath = join(folder, 'large.log');
+  await writeFile(
+    largePath,
+    Array.from({ length: 5000 }, (_, index) =>
+      index === 2345 ? 'FATAL disk failure' : 'INFO request ' + index + ' served'
+    ).join('\n')
+  );
+  await js("document.querySelector('#append').checked=false");
+  await send('DOM.setFileInputFiles', { nodeId: fileNode.nodeId, files: [largePath] });
+  await until("document.querySelector('#incident-title').textContent === 'large.log'");
+  assert.match(await js("document.querySelector('#import-status').textContent"), /left out/);
+  assert.match(await js("document.querySelector('#evidence').textContent"), /line 2346.*disk failure/);
   await js(
     "document.querySelector('[data-id=checkout]').click(); document.querySelector('#latency').open=true"
   );

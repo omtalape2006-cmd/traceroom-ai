@@ -1,10 +1,15 @@
-import { addTextSources, parseIncident, maxInputBytes } from '/incident-input.mjs';
+import { addTextSources, parseIncident, maxInputBytes, maxTextBytes } from '/incident-input.mjs';
 
 export async function readFiles(files, type, previous) {
-  if (files.reduce((sum, file) => sum + file.size, 0) > maxInputBytes) {
-    throw new Error('Choose up to 64 KiB of files per upload.');
-  }
   const jsonFile = files.some((file) => /\.json$/i.test(file.name));
+  const size = files.reduce((sum, file) => sum + file.size, 0);
+  if (size > (jsonFile ? maxInputBytes : maxTextBytes)) {
+    throw new Error(
+      jsonFile
+        ? 'Choose an incident JSON of up to 64 KiB.'
+        : 'Choose up to 10 MiB of text files per upload.'
+    );
+  }
   if (jsonFile && files.length !== 1) {
     throw new Error('Import one incident JSON at a time, or select text files together.');
   }

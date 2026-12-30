@@ -95,7 +95,12 @@ export async function modelInvestigation(incident, tools, config, transport, sig
       if (call.function?.name !== 'read_evidence') {
         throw new Error('Model requested an unavailable tool.');
       }
-      const { source } = JSON.parse(call.function.arguments);
+      let source;
+      try {
+        ({ source } = JSON.parse(call.function.arguments));
+      } catch {
+        throw new Error('Model sent unreadable tool arguments.');
+      }
       if (tools.read.has(source)) {
         throw new Error('Model repeated an evidence request.');
       }

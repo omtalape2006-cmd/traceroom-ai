@@ -329,7 +329,11 @@ async function importFiles(files) {
     get('[data-id="custom"]')?.remove();
     get('#case-list').prepend(caseButton(incident));
     selectCase(incident);
-    status.textContent = incident.evidence.length + ' records ready. Ask a question in chat.';
+    status.textContent = incident.evidence.length +
+      ' records ready. ' +
+      (incident.omitted
+        ? incident.omitted.toLocaleString() + ' repeated or lower-priority lines were left out.'
+        : 'Ask a question in chat.');
   } catch (error) {
     if (version === uploadVersion) {
       status.textContent =

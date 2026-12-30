@@ -26,6 +26,13 @@ const weights = new Float32Array(
   embeddings.shape[0] * dims
 );
 
+const commonWords = new Set(
+  (
+    'a an the of to in on for and or is are was were did do does what which who when how why any ' +
+    'there it its itself that this us with from by at be been being have has had not no after before'
+  ).split(' ')
+);
+
 function tokens(text) {
   const normalized = text
     .replace(/[\t\n\r]/g, ' ')
@@ -63,29 +70,76 @@ function wordPieces(word) {
 
 function embed(text) {
   const vector = new Float64Array(dims);
+  const pieces = [];
   for (const word of tokens(text)) {
+    const meaningful = /[\p{L}\p{N}]/u.test(word) && !commonWords.has(word);
     for (const id of wordPieces(word)) {
+      const weight = weights.subarray(id * dims, (id + 1) * dims);
       for (let d = 0; d < dims; d++) {
-        vector[d] += weights[id * dims + d];
+        vector[d] += weight[d];
+      }
+      if (meaningful) {
+        pieces.push(id);
       }
     }
   }
+  return { vector: unit(vector), pieces };
+}
+
+// Unit vectors for the vocabulary entries seen so far; bounded by the vocabulary size.
+const directions = new Map();
+function direction(id) {
+  if (!directions.has(id)) {
+    directions.set(id, unit(weights.subarray(id * dims, (id + 1) * dims)));
+  }
+  return directions.get(id);
+}
+
+function unit(vector) {
   const norm = Math.hypot(...vector) || 1;
   return vector.map((value) => value / norm);
 }
 
+function dot(a, b) {
+  let sum = 0;
+  for (let d = 0; d < dims; d++) {
+    sum += a[d] * b[d];
+  }
+  return sum;
+}
+
+// Average similarity between each query word and its closest word in the record.
+function wordMatch(query, record) {
+  const candidates = [...new Set(record.pieces)].map(direction);
+  let sum = 0;
+  for (const piece of query.pieces) {
+    const wanted = direction(piece);
+    let best = 0;
+    for (const candidate of candidates) {
+      best = Math.max(best, dot(wanted, candidate));
+    }
+    sum += best;
+  }
+  return query.pieces.length ? sum / query.pieces.length : 0;
+}
+
+/**
+ * `match` orders the records by word-level similarity. `score` is the whole-text cosine
+ * similarity, which callers compare with fixed relevance thresholds.
+ */
 export function rankEvidence(query, records) {
-  const vector = embed(query);
-  if (!vector.some(Boolean)) {
+  const wanted = embed(query);
+  if (!wanted.vector.some(Boolean)) {
     return [];
   }
   return records
     .map((record) => {
-      const score = embed(record.body).reduce(
-        (sum, component, d) => sum + component * vector[d],
-        0
-      );
-      return { id: record.id, score };
+      const found = embed(record.body);
+      return {
+        id: record.id,
+        score: dot(wanted.vector, found.vector),
+        match: wordMatch(wanted, found)
+      };
     })
-    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    .sort((a, b) => b.match - a.match || b.score - a.score || a.id.localeCompare(b.id));
 }

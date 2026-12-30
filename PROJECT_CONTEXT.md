@@ -53,15 +53,17 @@ Next, it checks four supported failure mechanisms. **A deploy timestamp alone ne
 
 | Diagnosis key | Plain-language meaning | Minimum required observations |
 | --- | --- | --- |
-| `db-pool` | Database connection pool exhausted | A connection acquisition timeout in `logs` **and** a `pool usage reached X/X` measurement in `metrics` with `X > 0` |
+| `db-pool` | Database connection pool exhausted | A connection acquisition timeout in `logs` **and** a full pool in `metrics` (`pool usage reached X/X` with `X > 0`, HikariCP pool stats with waiters, or `hikaricp_connections_pending` above 0). Recognises the timeout messages of HikariCP, SQLAlchemy, Prisma, ADO.NET, and Apache DBCP. |
 | `cache-stampede` | Synchronized cache expiry overloaded the origin | Concurrent cache misses in `logs`, keys expiring inside one window in `logs`, **and** a measured drop in cache hit rate in `metrics` |
-| `worker-retry` | Worker retries amplified queue backlog | Immediate worker retries in `logs` **and** a retry-attempt multiplier strictly greater than `1×` in `metrics` |
+| `worker-retry` | Worker retries amplified queue backlog | Immediate worker retries in `logs` **and** a rise in retry attempts in `metrics` (a multiplier above `1×`, or `from A to B` with `B > A`) |
 | `bad-release` | Application release broke response serialization | Same request returning HTTP 200 and HTTP 500 across versions in `logs`, response serialization failure in `logs`, **and** a low-error control cohort in `metrics` |
 
 **Decision rule:**
 - **Exactly 1 match:** Returns that specific diagnosis, plus up to 1 extra related record found by semantic search (if similarity > 0.35).
 - **2 or more matches:** Returns `insufficient` and surfaces evidence from the competing mechanisms so the human can compare cohorts.
 - **0 matches:** Returns `insufficient`. If `logs` or `metrics` are completely missing, the suggested next step names exactly which source to collect.
+
+Database *server* limits such as `too many clients already` are deliberately not treated as pool exhaustion, because the fix differs.
 
 Because the text patterns are intentionally strict, uploaded logs with very different wording often return `insufficient` rather than making a risky guess.
 
@@ -85,7 +87,8 @@ TraceRoom ships with **Model2Vec `potion-base-2M`** (`model/`): a 29,528-row loo
 1. At startup, the server verifies the **SHA-256 checksums** of both `tokenizer.json` and `model.safetensors`.
 2. Text is lowercased, cleaned, stripped of accents, and split into **WordPiece** subword tokens.
 3. Vectors for all tokens in a piece of text are summed and scaled to unit length (length = 1).
-4. Search ranks records by the **dot product** between the query vector and each record vector (**cosine similarity**, ranging from `-1` to `1`).
+4. The **dot product** between the query vector and each record vector gives a **cosine similarity** (`score`, from `-1` to `1`), used for the relevance thresholds in chat and reports.
+5. Records are **ordered** by `match`: each meaningful query word is compared with its closest word in the record, and those similarities are averaged. Unlike one averaged vector, this keeps a single decisive word from being diluted in a long record.
 
 The UI shows the top **3 matches**. A similarity score only means *"these texts share similar vocabulary/meaning"*—it is **not** a probability that a record is the root cause.
 
@@ -100,6 +103,7 @@ Use [examples/incident.json](examples/incident.json) as a template.
 | `prompt` | Single-line string, 1–500 characters |
 | `series` | Either `[]` (log-only incident, hides chart) **or** `2–96` `{ time, value }` points in strictly increasing UTC `HH:MM` order on one day, with finite `value` in ms (`0` to `86,400,000`) |
 | `evidence` | `1–60` objects, each with: unique `id` (letter followed by up to 23 letters/digits/`_`/`-`), `type` (`logs`, `metrics`, or `changes`), `time` (`HH:MM` UTC or `null`), and single-line `body` (1–550 chars). Optional `file` and positive integer `line` are preserved when present. |
+| `omitted` | Optional nonnegative integer: how many lines were left out when a large text upload was sampled |
 | Total size | Maximum **64 KiB** (65,536 bytes). Extra top-level fields are discarded. |
 
 Uploaded incidents live in memory for each request and inside the current browser tab. Export Markdown to save a copy.
@@ -113,9 +117,10 @@ Uploaded incidents live in memory for each request and inside the current browse
   - Offline engine: **8/8** diagnoses and **8/8** required key evidence.
   - Timestamp baseline: **1/8**.
 - **How the timestamp baseline works:** Averages the first two latency samples as "normal." Finds the first later sample at least **2×** that average (`onset`). If a `changes` record exists within the preceding 10 minutes (inclusive), it blames `bad-release`; otherwise it abstains (`insufficient`).
-- **Search benchmark (8 queries):** Checks where one author-selected target record ranks.
-  - Top-1: **2/8** · Top-3: **5/8** · Mean Reciprocal Rank (MRR): **0.445**.
-  - Example miss: *"Did expanding capacity reduce the wait?"* ranks the canary result (`M3`) **7th**—showing why full evidence inspection still matters.
+- **Search benchmark (28 queries):** Checks where one author-selected target record ranks.
+  - Original 8: Top-1 **3/8** · Top-3 **7/8** · Mean Reciprocal Rank (MRR) **0.594** (whole-text cosine ranking scored 2/8, 5/8, 0.445).
+  - Additional 20: Top-1 **15/20** · Top-3 **20/20** · MRR **0.867** (previously 12/20, 20/20, 0.783). These were written before ranking methods were compared, but they were used to choose between them, so they are not a held-out test.
+  - Example miss: *"Did expanding capacity reduce the wait?"* ranks the canary result (`M3`) **4th**—showing why full evidence inspection still matters.
 - **How to interpret these numbers:** These are small, hand-written regression suites, and the altered cases reuse material from the original cases. They confirm TraceRoom behaves as designed on these scenarios—**not** how it would score on unseen real-world production incidents.
 
 ## Recorded live local model run
