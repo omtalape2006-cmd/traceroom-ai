@@ -1,84 +1,150 @@
-# TraceRoom project context and investigation logic
+# TraceRoom project context, rules, and limitations
 
-## Problem and intended use
+This document explains *why* TraceRoom is designed the way it is, *how* both investigation engines make decisions, *what* the evaluation scores mean, and *where* the pretrained models come from.
 
-A deploy precedes a checkout slowdown. One explanation is a release regression. Another is that requests are waiting for database connections. Timing alone cannot settle the question. TraceRoom gives a student, interviewer, or developer a small workspace for inspecting evidence, comparing explanations, and deciding what to verify next.
+- Want to run it? Start with [README.md](README.md).
+- Want the file map and API? Read [ARCHITECTURE.md](ARCHITECTURE.md).
+- Want the step-by-step data flow? Read [PIPELINE.md](PIPELINE.md).
 
-The application runs on a single machine and binds its HTTP servers to loopback. It reads incident data supplied by the operator. It has no deployment controls or production telemetry connectors. The useful output is a report that someone can check against the original records.
+## The problem TraceRoom teaches and solves
 
-The [architecture guide](ARCHITECTURE.md) maps modules and HTTP contracts. The [pipeline walkthrough](PIPELINE.md) follows an input through chat, search, and a full report.
+Imagine a checkout API slows down two minutes after a deployment.
 
-## Follow one investigation
+- **One explanation:** the new release has a bug.
+- **Another explanation:** the database connection pool ran out of slots and requests are waiting in line.
 
-1. The browser requests the case library. Each entry includes a service, question, and sampled p95 latency. Expected answers and grading annotations stay server-side.
-2. Running a case posts its ID and chosen engine to the server. For an imported case, the request carries the validated incident as JSON. The server validates those fields again and constructs a fresh case for that request.
-3. Both engines read three sources through the same tool interface. Each read produces a trace event listing the returned evidence IDs, including an empty list when a source has no data.
-4. The engine proposes one diagnosis, cited observations, and one follow-up. The server validates the report before streaming it to the browser. A failed model call is surfaced as a failed run.
-5. A citation opens and focuses the original record. The user can run a semantic search over the same case or export the report, trace, and evidence to Markdown.
+Timing alone cannot settle the question. TraceRoom gives students, interviewers, and engineers a small, safe sandbox to inspect original records, test competing explanations, spot missing telemetry, and decide **what to verify next**.
 
-For **Checkout latency spike**, L1 records a timeout while acquiring a database connection. M1 records 16 of 16 connections in use and a queue of 92 requests. The offline investigator matches the database-pool rule. L2 is the version comparison a reviewer can inspect to challenge the release explanation. M3 describes the response to the capacity canary. Those are separate observations with different evidentiary roles.
+TraceRoom runs strictly on a single machine (`127.0.0.1`). It does not connect to production monitoring systems or run rollbacks—its job is to turn operator-supplied evidence into a **checkable report**.
+
+## Walkthrough of one investigation
+
+In the built-in **Checkout latency spike** sample (`checkout`), each record plays a distinct role:
+
+| ID | Source | Role in the investigation |
+| --- | --- | --- |
+| `D1` | `changes` | A deploy (`v39`) happened right before the slowdown—a tempting red herring. |
+| `L1` | `logs` | **Mechanism clue:** Database connection acquisition timed out; pool at capacity. |
+| `M1` | `metrics` | **Measured proof:** Pool usage reached `16/16` and waiting requests jumped from `0` to `92`. |
+| `L2` | `logs` | **Control comparison:** Both `v38` and `v39` had comparable timeout rates, weakening the release theory. |
+| `M2` | `metrics` | **Ruled-out alternative:** Database CPU stayed at 38% and SQL execution stayed fast (24 ms). |
+| `D2` / `M3` | `changes` / `metrics` | **Canary check:** Raising the pool limit from 16 to 32 in a canary cut waiting requests by 84%. |
+
+Both engines read all three sources (`logs`, `metrics`, `changes`), emit a trace event for each read (even if a source is empty), and validate the report before streaming it back. Clicking any citation ID highlights that original record on the right.
 
 ## Chat and uploaded sources
 
-The left pane accepts follow-up questions. The right pane shows uploaded files or a selected example, plus the original records. Plain log and text uploads preserve filenames, line numbers, and timestamp text inside each line. The app displays a latency chart only when the input contains latency samples. Additional text uploads can add service logs, metric notes, or change records to the same incident.
-
-Chat supplies the last three completed turns and a shortlist of up to ten records from the active incident. The shortlist combines explicit evidence references, semantic matches and observations from the offline investigator. LLM mode generates a plain-language answer. The server checks that each citation belongs to the shortlist. If the model skips an explicitly requested source, the app can show the original observation. Offline mode returns a rule-based summary or retrieves matching observations. Open a citation to inspect the answer against the source. Switching incidents or engines clears chat history.
+- **Left pane (chat):** Accepts questions up to 700 characters and keeps the last **3 completed turns** as context.
+- **Right pane (sources):** Shows uploaded files or the selected sample case, plus the original records. A latency chart appears only when the incident includes `series` samples.
+- **Offline chat:** Returns a rule-based summary for broad questions (like *"What happened?"* or *"What should I check next?"*), or up to 2 matching records (including explicitly named IDs, follow-up referents, or records with semantic similarity ≥ 0.2).
+- **LLM chat:** Builds a shortlist of up to **10 records** (explicitly named IDs, previous turn's citations, top semantic hits, and offline-rule findings). The model answers strictly from that shortlist, keeping the reply concise (prompted under 900 chars; server cap 1,200 chars). If you name an ID and the model forgets to cite it, the server quotes that record directly.
+- **Session reset:** Switching incidents or engines clears the chat history so answers never mix data from two cases.
 
 ## How the two engines decide
 
-### Offline engine
+### 1. Offline rule engine ([investigation/offline.mjs](investigation/offline.mjs))
 
-The engine checks each supported mechanism against evidence inside the time interval covered by the chart. A change event alone cannot satisfy a rule. Text patterns are deliberately narrow. Imported incidents with different wording can produce an inconclusive result.
+First, the engine filters out records that shouldn't count as current evidence:
+- If the incident has a latency chart (`series`), records **outside the chart's time window** (or without a timestamp) are excluded.
+- Records containing words like `historical`, `hypothetical`, `false alarm`, `drill`, `ruled out`, or `simulated` are ignored.
+- Explicit negations (like `no concurrent cache misses` or `zero connection acquisition timeouts`) do not trigger a match.
 
-| Candidate | Minimum matching observations |
+Next, it checks four supported failure mechanisms. **A deploy timestamp alone never triggers a diagnosis.**
+
+| Diagnosis key | Plain-language meaning | Minimum required observations |
+| --- | --- | --- |
+| `db-pool` | Database connection pool exhausted | A connection acquisition timeout in `logs` **and** a `pool usage reached X/X` measurement in `metrics` with `X > 0` |
+| `cache-stampede` | Synchronized cache expiry overloaded the origin | Concurrent cache misses in `logs`, keys expiring inside one window in `logs`, **and** a measured drop in cache hit rate in `metrics` |
+| `worker-retry` | Worker retries amplified queue backlog | Immediate worker retries in `logs` **and** a retry-attempt multiplier strictly greater than `1×` in `metrics` |
+| `bad-release` | Application release broke response serialization | Same request returning HTTP 200 and HTTP 500 across versions in `logs`, response serialization failure in `logs`, **and** a low-error control cohort in `metrics` |
+
+**Decision rule:**
+- **Exactly 1 match:** Returns that specific diagnosis, plus up to 1 extra related record found by semantic search (if similarity > 0.35).
+- **2 or more matches:** Returns `insufficient` and surfaces evidence from the competing mechanisms so the human can compare cohorts.
+- **0 matches:** Returns `insufficient`. If `logs` or `metrics` are completely missing, the suggested next step names exactly which source to collect.
+
+Because the text patterns are intentionally strict, uploaded logs with very different wording often return `insufficient` rather than making a risky guess.
+
+### 2. Language-model (LLM) engine ([investigation/model.mjs](investigation/model.mjs))
+
+1. **Tool loop:** The model receives the incident summary, diagnosis catalog, and instructions telling it to treat evidence text as *data* (ignoring any embedded instructions). It must call `read_evidence` for each remaining source until all three (`logs`, `metrics`, `changes`) have been read. Repeated or unknown calls fail validation.
+2. **Structured selection:** On the final turn, the model returns strict JSON containing a `diagnosis`, `evidenceIds` (chosen only from retrieved records), and one `nextStep`.
+3. **Verbatim quoting:** Rather than letting the model paraphrase measurements, **the server copies the exact source text** for each chosen ID. (During early testing, a live model accidentally inverted a canary result while paraphrasing it; quoting verbatim eliminates that bug.)
+4. **Report checks ([agent.mjs](agent.mjs)):**
+   - Specific diagnosis: **2–5 claims** citing at least **2 distinct source types**.
+   - Inconclusive diagnosis (`insufficient`): **1–5 claims**.
+   - Every cited ID must exist in the retrieved evidence.
+   - Timeouts: **120 seconds** per model call; **300 seconds** per full investigation. Cancelling in the browser aborts the upstream request.
+
+> **Important limitation:** Citation validation guarantees *provenance* (the quote really exists in the source). It does not guarantee the model's diagnosis or suggested next step is logically right—human review still matters.
+
+## How local semantic search works ([retrieval.mjs](retrieval.mjs))
+
+TraceRoom ships with **Model2Vec `potion-base-2M`** (`model/`): a 29,528-row lookup table of 64-dimensional vectors.
+
+1. At startup, the server verifies the **SHA-256 checksums** of both `tokenizer.json` and `model.safetensors`.
+2. Text is lowercased, cleaned, stripped of accents, and split into **WordPiece** subword tokens.
+3. Vectors for all tokens in a piece of text are summed and scaled to unit length (length = 1).
+4. Search ranks records by the **dot product** between the query vector and each record vector (**cosine similarity**, ranging from `-1` to `1`).
+
+The UI shows the top **3 matches**. A similarity score only means *"these texts share similar vocabulary/meaning"*—it is **not** a probability that a record is the root cause.
+
+## Custom incident JSON format
+
+Use [examples/incident.json](examples/incident.json) as a template.
+
+| Field | Rules and limits |
 | --- | --- |
-| Database pool exhaustion | A connection acquisition timeout in logs and a measured positive capacity ratio with all slots occupied |
-| Synchronized cache expiry | Concurrent misses, keys expiring in one window, and a measured decrease in hit rate |
-| Retry amplification | Immediate worker retries and a measured retry-attempt multiplier greater than one |
-| Release serialization regression | A matched successful and failing HTTP response, a low-error control cohort, and a serializer failure in logs |
+| `title` | Single-line string, 1–100 characters |
+| `service` | Single-line string, 1–60 characters |
+| `prompt` | Single-line string, 1–500 characters |
+| `series` | Either `[]` (log-only incident, hides chart) **or** `2–96` `{ time, value }` points in strictly increasing UTC `HH:MM` order on one day, with finite `value` in ms (`0` to `86,400,000`) |
+| `evidence` | `1–60` objects, each with: unique `id` (letter followed by up to 23 letters/digits/`_`/`-`), `type` (`logs`, `metrics`, or `changes`), `time` (`HH:MM` UTC or `null`), and single-line `body` (1–550 chars). Optional `file` and positive integer `line` are preserved when present. |
+| Total size | Maximum **64 KiB** (65,536 bytes). Extra top-level fields are discarded. |
 
-Exactly one match produces a specific diagnosis. Multiple matches produce an inconclusive report with evidence from competing mechanisms. Zero matches also produce an inconclusive report. With missing sources the follow-up names the logs or metrics to collect. For a specific diagnosis, the embedding model can retrieve one additional related observation. The rule-matched records remain the basis for that decision.
+Uploaded incidents live in memory for each request and inside the current browser tab. Export Markdown to save a copy.
 
-### Language-model engine
+## Evaluation design and honest limits
 
-The model receives the case summary, diagnosis catalog, and instructions for an evidence-grounded report. It chooses which remaining source to read on each turn. The server constrains each call to the current incident and the source names still available. After all three reads, the final turn requests a diagnosis, a list of evidence IDs, and a proposed verification step. The schema limits the selection to retrieved IDs. The server copies the source text into the report for each selection. On an early live run, the model inverted a canary measurement while paraphrasing it. Extracting the observation verbatim closes that failure mode.
+- **Development suite (10 cases):** Covers the 4 failure mechanisms (2 cases each) plus 2 telemetry-gap (`insufficient`) cases.
+  - Offline engine: **10/10** diagnoses and **10/10** required key evidence.
+  - Timestamp baseline: **3/10**.
+- **Altered / challenge suite (8 cases):** Perturbs the original incidents to test partial saturation (`2/16` pool), changes-only input, missing cache expiry log, flat retry multiplier (`1×`), missing serialization log, competing mechanisms (two causes at once), reversed record order, and renamed IDs.
+  - Offline engine: **8/8** diagnoses and **8/8** required key evidence.
+  - Timestamp baseline: **1/8**.
+- **How the timestamp baseline works:** Averages the first two latency samples as "normal." Finds the first later sample at least **2×** that average (`onset`). If a `changes` record exists within the preceding 10 minutes (inclusive), it blames `bad-release`; otherwise it abstains (`insufficient`).
+- **Search benchmark (8 queries):** Checks where one author-selected target record ranks.
+  - Top-1: **2/8** · Top-3: **5/8** · Mean Reciprocal Rank (MRR): **0.445**.
+  - Example miss: *"Did expanding capacity reduce the wait?"* ranks the canary result (`M3`) **7th**—showing why full evidence inspection still matters.
+- **How to interpret these numbers:** These are small, hand-written regression suites, and the altered cases reuse material from the original cases. They confirm TraceRoom behaves as designed on these scenarios—**not** how it would score on unseen real-world production incidents.
 
-A definite diagnosis needs two to five claims and citations from at least two distinct source types across the report. An inconclusive report may contain one claim. Each cited ID must exist in the retrieved evidence. Tool loops, claim sizes, request times, and report sizes have limits. The server aborts upstream inference when the browser cancels. Citation validation establishes provenance. Whether those observations justify the selected diagnosis and proposed next step still requires review.
+## Recorded live local model run
 
-### Local semantic retrieval
+On a local CPU, **Qwen3-1.7B (Q4_K_M)** via `llama.cpp`:
 
-The bundled **potion-base-2M** model has a 29,528-row table of 64-dimensional token vectors. TraceRoom normalizes text, splits it into WordPiece tokens, sums the associated vectors, and normalizes the result to unit length. A dot product ranks records by cosine similarity. The browser displays up to three results. Similarity is a ranking signal and has no interpretation as the probability of a diagnosis.
+- **Checkout latency spike (`checkout`):** Diagnosed `db-pool` in **23.4 s**, citing `L1`, `L2`, `M1`, `D1`.
+- **Gateway telemetry gap (`gateway`):** Abstained (`insufficient`) in **29.0 s**, citing `L1`, `L2`, `M1`, `D1`.
+- **Full 10-case development suite:** **9/10** correct. The `dispatch` case was **rejected by TraceRoom's validator** because the model cited only one source type; rejected runs count as misses.
 
-The server loads the tokenizer and safetensors data after verifying their SHA-256 hashes. The Node implementation uses the published model weights with a compact tokenizer for the project's English incident text. The model authors describe the original training and architecture in the [model card](https://huggingface.co/minishlab/potion-base-2M).
+Inspect the saved outputs in [benchmarks/live-examples.json](benchmarks/live-examples.json) and [benchmarks/local-run.json](benchmarks/local-run.json).
 
-## Bring an incident
+## Plain-language glossary
 
-The [example JSON](examples/incident.json) is an editable starting point.
-
-| Field | Meaning and constraints |
+| Term | Meaning |
 | --- | --- |
-| `title`, `service`, `prompt` | Single-line strings up to 100, 60, and 500 characters |
-| `series` | An empty array for log-only incidents, or 2–96 samples on one UTC day, in strictly increasing HH:MM order. Each has a finite `value` in milliseconds from 0 to 86,400,000. The chart uses actual elapsed minutes. |
-| `evidence` | 1–60 records. Each has a unique short `id`, a `type` of `logs`, `metrics`, or `changes`, a UTC `time` or null for untimed records, and a single-line `body` up to 550 characters. |
-| Request size | Up to 64 KiB. Additional top-level fields are discarded. |
+| **p95 latency** | The response time that 95% of requests are faster than (only the slowest 5% are slower). |
+| **Connection pool** | A fixed set of reusable database connections. When all slots are busy, new requests wait in line. |
+| **Cache stampede** | Many cached items expire at the same time, causing a flood of identical requests to hit the main backend at once. |
+| **Retry amplification** | Workers immediately retrying failed jobs, multiplying traffic and making a slowdown worse. |
+| **Canary / cohort** | A small group of users or servers receiving a change so you can compare it with the unchanged group (**control**). |
+| **Cosine similarity** | A number measuring how closely two text vectors point in the same direction (higher = more similar wording/meaning). |
+| **MRR (Mean Reciprocal Rank)** | Average of `1 / rank` across search queries (`1.0` means the target was always #1; `0.5` averages #2). |
+| **NDJSON** | Newline-delimited JSON—one complete JSON object per line, streamed as steps finish. |
+| **Loopback (`127.0.0.1`)** | Your own computer only; other devices on the network cannot connect. |
+| **WordPiece** | A tokenizer method that splits unfamiliar words into smaller known pieces (e.g., `"timeouts"` → `"time"`, `"##outs"`). |
 
-The tab holds one imported case at a time. A valid import replaces the previously imported case. Refreshing clears it. The server processes the case in memory for each investigation or search. Export a report if you want a copy. LLM mode sends case metadata and retrieved evidence to the configured model endpoint.
+## Model and runtime provenance
 
-## Evaluation design
-
-- **Development incidents.** Ten examples cover four specific causes and two telemetry gaps. The offline engine gets 10/10 diagnoses and cites every curated key record. The timestamp baseline gets 3/10.
-- **Altered incidents.** Eight variations exercise partial saturation, missing evidence, a flat retry multiplier, competing mechanisms, record shuffling, and renamed IDs. The offline engine gets 8/8 diagnoses with the curated records. The baseline gets 1/8.
-- **Baseline.** The first two latency samples establish a reference mean. The first later sample to reach double that mean marks onset. A change in the preceding ten minutes, including the onset minute, yields a release diagnosis. Otherwise the baseline abstains.
-- **Search.** An author-selected target record is graded for each of eight queries. The embedding ranker puts the target first in 2/8 and in the top three in 5/8. Mean reciprocal rank is 0.445. For example, the capacity-expansion question ranks the canary outcome seventh. Users can still inspect the full evidence list.
-- **Interpretation.** These are small authored development and regression suites. Altered incidents share source material with the originals. Scores describe behavior on these examples. Independent field performance requires independently collected incidents and human review.
-
-## Live model verification
-
-On the local CPU, Qwen3-1.7B selected database pool exhaustion for checkout in 23.4 seconds and abstained on the gateway telemetry gap in 29.0 seconds. Both runs called all three sources and returned source-verbatim observations. Inspect the recorded diagnoses, citation text, and next steps in [the live examples](benchmarks/live-examples.json).
-
-The full development run returned 9 correct diagnoses in 10 attempts. TraceRoom rejected the dispatch report because the model cited only one source type. The rejected run counts as a miss. [All ten live results](benchmarks/local-run.json)
-
-## Model provenance
-
-- The included MinishLab model and tokenizer use revision `389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da`. The model card designates the MIT license. [Source files](https://huggingface.co/minishlab/potion-base-2M/tree/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da) · [Included license](model/LICENSE)
-- The optional launcher downloads llama.cpp release `b13098` and the Q4_K_M quantization of Qwen3-1.7B at revision `d7f544eead698dbd1f15126ef60b45a1e1933222`. The runtime and model remain in the ignored local cache. [Runtime release](https://github.com/ggml-org/llama.cpp/releases/tag/b13098) · [Quantized weights](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/tree/d7f544eead698dbd1f15126ef60b45a1e1933222) · [Qwen model and Apache 2.0 license](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF)
+- **Embedding model:** MinishLab `potion-base-2M` at revision `389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da` (MIT license). [Source files](https://huggingface.co/minishlab/potion-base-2M/tree/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da) · [Included license](model/LICENSE)
+- **Optional local runtime:** `llama.cpp` release `b13098`. [GitHub release](https://github.com/ggml-org/llama.cpp/releases/tag/b13098)
+- **Optional local LLM weights:** Quantized `Qwen3-1.7B-Q4_K_M.gguf` at revision `d7f544eead698dbd1f15126ef60b45a1e1933222` (downloaded into `.local-model/` and verified by SHA-256). [Quantized weights](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/tree/d7f544eead698dbd1f15126ef60b45a1e1933222) · [Qwen model & Apache 2.0 license](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF)

@@ -1,64 +1,119 @@
 # TraceRoom
 
-TraceRoom investigates service reliability incidents. Give it a latency chart, logs, metrics, and change records. It returns a diagnosis with source citations, a verification step, and a trace of the tools it called. You can search the evidence by meaning and export the report as Markdown.
+**TraceRoom is a local workspace for investigating software outages and slowdowns—without jumping to conclusions.**
 
-[Architecture and module map](ARCHITECTURE.md) · [Data and AI pipeline](PIPELINE.md) · [Project context and results](PROJECT_CONTEXT.md)
+When a service suddenly slows down right after a code deployment, it is easy to blame the deploy. TraceRoom helps you act like a careful detective: give it a latency chart, logs, metrics, and change records, and it produces an explanation backed by **clickable citations** to the original lines of evidence.
 
-## Start the demo
+You can run it completely offline using built-in rules and local search, or connect a language model (running locally on your CPU or through an API).
 
-Use Node.js **22.9 or later**. The Node application has no external package dependencies. The compact embedding model is included.
+## What you can do
+
+- **Ask questions in plain English** about an incident (with short follow-up memory).
+- **Run a full investigation** that reads logs, metrics, and changes step by step, shows its tool trace, picks a diagnosis (or says evidence is insufficient), and suggests what to verify next.
+- **Inspect every citation** by clicking an evidence ID (such as `L1` or `M1`) to highlight the exact original record.
+- **Search evidence by meaning** using a compact, built-in embedding model—no internet connection needed.
+- **Upload your own files** (`.log`, `.txt`, or structured `.json`) and keep working inside the same browser tab.
+- **Export a report as Markdown** containing the diagnosis, citations, tool trace, and source records.
+- **Check the benchmarks** in the **Evaluation** tab to see how the offline rules compare with a naive "blame the recent deploy" baseline.
+
+## Quick start (offline, no setup)
+
+You need **Node.js 22.9 or later**. TraceRoom has **zero external npm dependencies**, and its small search model is already included in `model/`.
 
 ```bash
 npm start
 ```
 
-Open [the local workspace](http://127.0.0.1:4173). Ask **What happened?** in the left pane, then click an evidence ID to inspect the original record on the right. Choose **Full investigation report** for a structured diagnosis and Markdown export.
+Open **<http://127.0.0.1:4173>** in your browser.
 
-Drop one or more `.log` or `.txt` files onto **Logs & evidence**. Select the text file type before uploading logs, metric notes, or change records. Each nonblank line becomes a source with a filename and line number. For structured data and a latency chart, upload a single [incident JSON](examples/incident.json). The workspace accepts up to 60 records, 550 characters per line, and 64 KiB per upload. The active incident and conversation live in the current tab. Switching cases or engines starts a fresh conversation. [Project guide](PROJECT_CONTEXT.md)
+1. Click **What happened?** in the left pane (or type your own question).
+2. Click any cited ID (like `L1` or `M1`) to jump to the original record on the right.
+3. Open **Full investigation report** and click **Run investigation** to see the step-by-step tool trace, structured diagnosis, and **Export Markdown** button.
 
-## Run the generative AI investigator locally
+## Upload your own incident data
 
-The optional CPU launcher targets **Ubuntu 24.04 x86_64** and requires Bash, curl, flock, tar, and sha256sum. Start the model in one terminal. The first start downloads approximately 1.13 GB into the ignored `.local-model/` directory. The launcher checks both SHA-256 digests. Later starts reuse the downloads.
+In the right pane (**Logs & evidence**), drag and drop files or click **Upload files**:
+
+| File type | How to upload | What TraceRoom does |
+| --- | --- | --- |
+| `.log` or `.txt` | Pick **Service logs**, **Metric notes**, or **Change records** first, then drop one or more files. | Turns each nonblank line into a record with a unique ID (like `R1`), keeping the filename and line number. Check **Add files to this upload** to combine multiple sources into one incident. |
+| `.json` | Drop a single structured incident file (start from [examples/incident.json](examples/incident.json)). | Loads title, service, question, optional latency chart samples, and typed/timed evidence records. |
+
+**Limits and privacy:** Up to **60 records** per incident, **550 characters** per line, and **64 KiB** per upload. Your uploaded incident and chat history live only inside your current browser tab—switching incidents or engines starts a fresh chat, and refreshing the page clears uploaded data.
+
+## Optional: Run a local AI investigator on your CPU
+
+TraceRoom works out of the box without a large language model (LLM). If you want to try the generative AI mode privately on your own machine, the launcher supports **Ubuntu 24.04 x86_64** with `bash`, `curl`, `flock`, `tar`, and `sha256sum`.
+
+**Terminal 1 — start the local model:**
+
+The first run downloads about **1.13 GB** (the `llama.cpp` runtime and quantized `Qwen3-1.7B` model) into the ignored `.local-model/` folder and verifies both SHA-256 checksums. Later runs reuse the cached files.
 
 ```bash
 npm run model
 ```
 
-In another terminal, launch the app with the local provider and select **LLM · traceroom-qwen**. If the offline workspace already occupies the default port, use `PORT=4174 npm run start:local`.
+**Terminal 2 — start TraceRoom pointing to the local model:**
 
 ```bash
 npm run start:local
 ```
 
-With the model running, use `npm run eval:local -- --case checkout` to reproduce one live investigation or omit the case filter to score the full development suite.
+> If the offline app is already using port `4173`, run `PORT=4174 npm run start:local` instead.
 
-The model runs on loopback port 18173 and the app defaults to port 4173. CPU generation can take more than a minute. **Cancel investigation** aborts the request. Source revisions and licenses are listed in [the context guide](PROJECT_CONTEXT.md).
+Open the app, switch the **Engine** dropdown to **LLM · traceroom-qwen**, and ask a question or run a report.
 
-### Use another provider
+- The local model listens on loopback port **`18173`**; the app defaults to port **`4173`**.
+- CPU generation can take 20–60+ seconds per run. Use **Cancel investigation** anytime to abort it.
+- To reproduce a live benchmark run while the model is running, use:
+  - `npm run eval:local -- --case checkout` (one case)
+  - `npm run eval:local` (all ten development cases)
 
-Copy `.env.example` to `.env`, set a model name and provider credentials, and use `npm start`. A compatible provider must support Chat Completions, required function calls, and strict JSON-schema responses. Selecting LLM mode sends the incident to that provider. Offline investigations and semantic search run locally.
+## Optional: Use OpenAI or another compatible provider
 
-## Reproduce the checks
+Copy [.env.example](.env.example) to `.env`, add your credentials and model name, then run `npm start`:
+
+```env
+OPENAI_API_KEY=your-key-here
+OPENAI_MODEL=gpt-4.1-mini
+# Optional OpenAI-compatible base URL (including /v1)
+# OPENAI_BASE_URL=http://127.0.0.1:11434/v1
+# PORT=4173
+```
+
+Any compatible provider must support **Chat Completions**, **required function/tool calls**, and **strict JSON-schema responses**.
+
+> **Privacy note:** In **LLM** mode, the active incident summary and evidence are sent to the configured provider. **Offline mode** and **semantic search** always stay on your machine.
+
+## Verify tests and benchmarks
 
 | Command | What it checks |
 | --- | --- |
-| `npm test` | Engine behavior, model protocol, HTTP validation, cancellation, and retrieval |
-| `npm run eval -- --check` | Ten synthetic development incidents |
-| `npm run eval:challenge` | Eight altered incidents with missing, conflicting, or reordered evidence |
-| `npm run eval:search` | Rank of a curated target record for eight natural-language queries |
-| `npm run test:browser` | Desktop and mobile layout, investigation, citation focus, export, import, search, and both benchmark views |
+| `npm test` | All 20 automated checks: rule logic, LLM protocol guards, citation validation, HTTP security, cancellation, uploads, and search |
+| `npm run eval -- --check` | Runs the offline engine across 10 synthetic development incidents and exits non-zero if any check fails |
+| `npm run eval:challenge` | Runs the offline engine across 8 altered incidents (missing, conflicting, flat, reordered, or renamed evidence) |
+| `npm run eval:search` | Grades where an author-chosen target record ranks across 8 natural-language search queries |
+| `npm run test:browser` | Launches the app in Chrome on desktop and mobile widths to verify UI flows, uploads, citations, export, search, and Evaluation tables |
 
-The browser check starts its own app on a free port and requires Chrome. Set `CHROME_BIN` if the executable is outside your PATH. To score a configured LLM across ten cases, run `npm run eval -- --llm --json`. Add `--challenge` for the altered suite. Hosted providers may charge for these calls.
+To run `npm run test:browser`, Chrome must be installed (set `CHROME_BIN` if it is not on your `PATH`). To score a configured remote LLM, run `npm run eval -- --llm --json` (add `--challenge` for the altered suite; hosted providers may bill for these requests).
 
-## Measured results
+## Results at a glance
 
-| Development measurement | Result |
-| --- | ---: |
-| Local Qwen diagnoses on original incidents | 9/10 (one report rejected) |
-| Offline diagnoses on original incidents | 10/10 |
-| Timestamp baseline on original incidents | 3/10 |
-| Offline diagnoses on altered incidents | 8/8 |
-| Timestamp baseline on altered incidents | 1/8 |
-| Semantic retrieval with the target in the top three | 5/8 |
+| Benchmark | Result | What it compares |
+| --- | ---: | --- |
+| Local Qwen3-1.7B on original incidents | **9 / 10** | One report (`dispatch`) was rejected because it cited only one source type |
+| Offline rules on original incidents | **10 / 10** | Correctly diagnosed all 10 authored development cases |
+| Timestamp baseline on original incidents | **3 / 10** | Simply blames a recent deploy before a latency spike |
+| Offline rules on altered incidents | **8 / 8** | Abstains when evidence is missing/conflicting; still passes shuffled/renamed data |
+| Timestamp baseline on altered incidents | **1 / 8** | Fails most altered cases |
+| Semantic search (target in top 3) | **5 / 8** | Ranks a curated target record inside the top 3 results (top-1: 2/8, MRR: 0.445) |
 
-The rules and incident suites were developed together. Search has a separate benchmark because returning a relevant source and establishing a cause are different tasks. See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the implementation, a worked example, and limits on interpreting these measurements.
+> **Keep in mind:** These are small, hand-authored development suites, and the offline rules were written alongside the original cases. Search is scored separately because finding a relevant line and proving a root cause are different jobs. Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for full details and limitations.
+
+## Documentation guide
+
+| Guide | Read this if you want to understand… |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How the codebase is organized, what each file owns, HTTP API routes, and where to make changes |
+| [PIPELINE.md](PIPELINE.md) | What happens step by step from uploading an incident to getting a cited answer or report |
+| [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) | Why TraceRoom works this way, exact rules, LLM safety checks, JSON schema, glossary, and model provenance |

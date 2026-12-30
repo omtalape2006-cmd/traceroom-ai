@@ -1,42 +1,68 @@
 # TraceRoom architecture
 
-TraceRoom is a local Node.js application for investigating service incidents. One server serves the browser workspace and the investigation API. Local rules, embedding search, and the optional language model all operate on the same incident record. The browser carries the active incident between requests.
+TraceRoom is a compact **single-process Node.js application** with zero external npm dependencies. One local server delivers the browser interface and handles all API requests. Both the built-in rule engine and the optional language model work through the exact same incident schema and tool interface.
 
-## Components and ownership
+```mermaid
+flowchart LR
+    B["Browser Workspace\n(public/app.js + public/ui/*)"] <-->|"HTTP / NDJSON stream\n127.0.0.1:4173"| S["Node.js Server\n(server.mjs)"]
+    S --> V["Incident Validator\n(incident-input.mjs)"]
+    S --> C["Chat & Search\n(chat.mjs, retrieval.mjs)"]
+    S --> A["Investigation Coordinator\n(agent.mjs)"]
+    A --> O["Offline Rule Engine\n(investigation/offline.mjs)"]
+    A --> M["LLM Engine\n(investigation/model.mjs)"]
+    C --> E["Bundled Model2Vec\n(model/)"]
+    M --> P["Model Adapter\n(provider.mjs)"]
+    P -.->|"Optional local CPU\n127.0.0.1:18173"| L["llama.cpp + Qwen3-1.7B"]
+    P -.->|"Optional remote API"| R["OpenAI-compatible endpoint"]
+```
 
-| Component | Owns | Implementation |
+## Module map (who owns what)
+
+| Area | What it does | Files |
 | --- | --- | --- |
-| Browser workspace | Selected incident, chat turns, active requests, and the current report | [Browser controller](public/app.js) |
-| Browser views | Upload parsing, evidence display and navigation, chart drawing, report export, evaluation tables, and shared DOM operations | [View modules](public/ui/) |
-| Presentation | Semantic page markup and responsive layout. The page loads its scripts and styles as external files. | [HTML](public/index.html) · [CSS](public/style.css) |
-| HTTP server | Static asset allowlist, loopback and origin checks, request limits, response streaming, and cancellation | [Server](server.mjs) |
-| Incident contract | Input normalization, field limits, source types, unique IDs, filenames, and line numbers. Both the browser and server use this module. | [Incident schema](incident-input.mjs) |
-| Investigation service | Incident-scoped evidence reads, ordered tool trace, engine dispatch, and final report validation | [Coordinator](agent.mjs) · [Rule engine](investigation/offline.mjs) · [Model engine](investigation/model.mjs) |
-| Conversation and retrieval | Follow-up context, question-specific evidence selection, answer validation, token embeddings, and similarity ranking | [Chat](chat.mjs) · [Retrieval](retrieval.mjs) |
-| Model adapter | Provider configuration, server-side credentials, HTTP transport, deadlines, and model response handling | [Provider](provider.mjs) |
-| Evaluation | Labelled synthetic incidents, altered cases, diagnosis grading, and search ranking metrics | [Cases](cases.mjs) · [Alterations](challenges.mjs) · [Diagnosis grading](evaluate.mjs) · [Search grading](retrieval-eval.mjs) |
+| **Browser controller** | Tracks the selected incident, chat history, active requests, cancellation, and current report | [public/app.js](public/app.js) |
+| **Browser UI modules** | Renders uploads, evidence timeline/highlighting, latency chart, report export, evaluation tables, and shared DOM helpers | [public/ui/](public/ui/) (`dom.js`, `evidence.js`, `evaluation.js`, `latency.js`, `report.js`, `uploads.js`) |
+| **Page markup & styling** | Semantic HTML and responsive CSS with no inline scripts, inline styles, or inline event handlers | [public/index.html](public/index.html) · [public/style.css](public/style.css) |
+| **HTTP server** | Serves an explicit allowlist of static files, enforces loopback/origin/CSP checks, validates request sizes, streams tool steps, and aborts upstream work on cancel | [server.mjs](server.mjs) |
+| **Shared incident contract** | Normalizes and validates titles, timestamps, latency points, source types, IDs, filenames, and line numbers (shared by both browser and server) | [incident-input.mjs](incident-input.mjs) |
+| **Investigation coordinator** | Exposes the incident-scoped `logs` / `metrics` / `changes` toolset, records the ordered tool trace, dispatches to the chosen engine, and validates the final report | [agent.mjs](agent.mjs) |
+| **Offline rule engine** | Filters evidence by time window and negations, matches the 4 failure mechanisms, picks competing/missing fallbacks, and optionally adds 1 related record via semantic search | [investigation/offline.mjs](investigation/offline.mjs) |
+| **Model (LLM) engine** | Runs the strict `read_evidence` tool loop until all 3 sources are read, requests a JSON-schema report, and copies source text verbatim into claims | [investigation/model.mjs](investigation/model.mjs) |
+| **Chat & semantic search** | Handles follow-up context, shortlists up to 10 records for LLM chat, validates chat citations, and computes cosine similarity from bundled Model2Vec weights | [chat.mjs](chat.mjs) · [retrieval.mjs](retrieval.mjs) |
+| **Model adapter** | Reads `.env` / environment settings, keeps API keys server-side, enforces HTTP timeouts, and handles model refusals or errors | [provider.mjs](provider.mjs) |
+| **Built-in data & grading** | Stores the 10 sample incidents, 8 altered challenge cases, diagnosis grader, and search ranker benchmark | [cases.mjs](cases.mjs) · [challenges.mjs](challenges.mjs) · [evaluate.mjs](evaluate.mjs) · [retrieval-eval.mjs](retrieval-eval.mjs) |
+| **Local runner & checks** | Starts the optional `llama.cpp` server, launches the app pointing to it, and runs the automated Chrome browser verification | [scripts/local-model.sh](scripts/local-model.sh) · [scripts/local-app.mjs](scripts/local-app.mjs) · [scripts/browser-check.mjs](scripts/browser-check.mjs) |
 
-## Runtime boundaries
+## Runtime boundaries (where data lives)
 
-- **The tab** holds the uploaded incident and conversation. A new incident or engine selection clears the conversation. The UI discards stale responses and can cancel an active request. A Markdown export is an explicit download.
-- **The app server** loads and verifies the bundled embedding assets. It validates an imported incident each time it receives one. It computes each offline benchmark suite on first request and reuses that process-local result. Uploaded evidence and chat history have request scope on the server.
-- **The configured language model** receives the selected case summary and evidence needed by the active workflow. The browser talks to the app server. The adapter holds the provider credentials and aborts model requests on timeout or cancellation.
-- **The optional local runtime** listens on loopback port 18173. The app defaults to port 4173. The model launcher verifies pinned downloads in the ignored local cache. The portable archive contains the embedding assets and the launcher. [Startup instructions](README.md)
+- **Browser tab:** Holds your uploaded incident, current chat turns, and latest report. There is no database—switching cases or engines resets the conversation, and refreshing clears uploaded data. Export Markdown if you want to keep a copy.
+- **Node.js server (`127.0.0.1:4173`):** Verifies SHA-256 checksums of the bundled embedding model at startup, re-validates custom incidents on every request, and caches the offline benchmark results in memory after the first request. Uploaded evidence and chat history exist only for the duration of each request.
+- **Security defaults:** Rejects non-loopback `Host` headers, checks `Origin` on `POST` requests, disables caching (`no-store`), sets `X-Content-Type-Options: nosniff`, and applies a strict Content Security Policy (`default-src 'self'`).
+- **Configured LLM adapter:** The browser never talks directly to an LLM or sees an API key. The server sends only the active incident summary and evidence needed for the request, and aborts upstream calls on timeout (120s per completion, 300s per full investigation) or user cancellation.
+- **Optional local model (`127.0.0.1:18173`):** Runs `llama-server` with a pinned Qwen3-1.7B GGUF file cached inside `.local-model/` (ignored by Git). See [README.md](README.md) for startup steps.
 
-## HTTP contracts
+## HTTP API reference
 
-| Request | Input | Output |
+| Endpoint | Request | Response |
 | --- | --- | --- |
-| `GET /api/cases` | None | Sample incidents, visible evidence, and model availability |
-| `POST /api/chat` | Case ID and mode in the query. JSON contains the question, up to three completed turns, and the incident for custom input. | Answer and source IDs |
-| `POST /api/search` | Case ID and search text in the query. For a custom case, the body contains the incident. | Up to three record IDs with similarity scores |
-| `POST /api/investigate` | Case ID and engine mode. For a custom case, the body contains the incident. | Newline-delimited JSON with tool steps and a final report or error |
-| `GET /api/evaluation` | Optional `suite=challenge` query parameter | Offline grades and per-case results |
+| `GET /api/cases` | None | Built-in sample incidents (public fields + evidence) and whether an LLM is configured |
+| `POST /api/chat` | Query: `case` ID and `mode` (`offline` or `llm`). Body: JSON with `question`, up to 3 completed `history` turns, and `incident` if `case=custom`. | JSON `{ answer, citations }` |
+| `POST /api/search` | Query: `case` ID and `q` (1–300 chars). Body: `incident` JSON if `case=custom`. | JSON `{ matches }` with up to 3 `{ id, score }` results |
+| `POST /api/investigate` | Query: `case` ID and `mode`. Body: `incident` JSON if `case=custom`. | **NDJSON stream** (`application/x-ndjson`) emitting `{ type: "step", value }` events, followed by `{ type: "report", value }` or `{ type: "error", value }` |
+| `GET /api/evaluation` | Optional query: `suite=challenge` | Offline benchmark summary and per-case results |
 
-Before a report stream opens, request errors use ordinary HTTP status codes. After streaming starts, a terminal error event describes the failed investigation. The UI marks the run complete only after receiving a report.
+**Error handling:** Input or authorization errors before a stream starts return standard HTTP error codes (`400`, `403`, `404`, `502`). Once an investigation stream has opened (`200`), failures are sent as a final `{ "type": "error", "value": "..." }` line so the UI never treats a partial run as complete.
 
-## Verify or change the application
+## Where to look when changing TraceRoom
 
-Start with the [pipeline walkthrough](PIPELINE.md) to locate the stage you want to change. Update the shared incident validator for new inputs, the rule or model engine for diagnosis behavior, and the relevant browser view for presentation. Changing source types also affects the evidence tool and the minimum-source checks.
+| If you want to… | Start in… |
+| --- | --- |
+| Add a new input field or adjust upload limits | [incident-input.mjs](incident-input.mjs) (and [public/ui/uploads.js](public/ui/uploads.js) if UI changes) |
+| Add or refine an offline diagnosis rule | [investigation/offline.mjs](investigation/offline.mjs) (and diagnosis labels in [cases.mjs](cases.mjs)) |
+| Adjust LLM prompts, tool rules, or schema | [investigation/model.mjs](investigation/model.mjs) and [agent.mjs](agent.mjs) |
+| Change chat behavior or follow-up matching | [chat.mjs](chat.mjs) |
+| Change how search ranks records | [retrieval.mjs](retrieval.mjs) |
+| Add a new evidence source type beyond `logs`/`metrics`/`changes` | [incident-input.mjs](incident-input.mjs), [agent.mjs](agent.mjs), [investigation/offline.mjs](investigation/offline.mjs), and [public/ui/](public/ui/) |
+| Adjust the interface layout or styling | [public/index.html](public/index.html), [public/style.css](public/style.css), and [public/ui/](public/ui/) |
 
-Run `npm test` for application-level regressions, `npm run test:browser` for the real browser workflow, `npm run eval -- --check` and `npm run eval:challenge` for diagnosis, and `npm run eval:search` for retrieval. Browser verification also checks the rendered page for inline scripts, styles, or event-handler attributes. The recorded local Qwen benchmark is available separately. [Measured model results](benchmarks/local-run.json)
+After any change, run `npm test`, `npm run eval -- --check`, `npm run eval:challenge`, `npm run eval:search`, and `npm run test:browser`. Recorded results from the local Qwen3-1.7B run live in [benchmarks/local-run.json](benchmarks/local-run.json).
